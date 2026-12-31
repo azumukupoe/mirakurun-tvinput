@@ -42,6 +42,19 @@ class EpgSyncManager(private val context: Context) {
     }
 
     /**
+     * サブチャンネルの表示状態だけを軽量に同期する (15 分間隔ワーカー用)。
+     * 番組表の再登録は行わず、マルチ編成の集合が変わったときだけ
+     * チャンネルを再登録する。
+     */
+    fun syncSubchannelVisibility(inputId: String, apiClient: MirakurunApiClient) {
+        val channelMap = buildChannelMap(inputId)
+        if (channelMap.isEmpty()) return
+        val programsByService = apiClient.fetchPrograms()
+            .groupBy { Pair(it.serviceId, it.networkId) }
+        reconcileSubchannels(inputId, apiClient, channelMap, programsByService)
+    }
+
+    /**
      * サブチャンネルの登録状態をマルチ編成に合わせる。
      *
      * Sony 等の OEM は COLUMN_BROWSABLE へのアクセスをサードパーティに
