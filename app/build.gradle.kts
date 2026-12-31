@@ -19,6 +19,17 @@ android {
     }
 
     signingConfigs {
+        // CI のデバッグ署名を固定し、上書きインストールで設定が消えないようにする。
+        // app/debug.keystore が無い環境 (通常のローカルビルド) では既定のデバッグ鍵を使う。
+        // CI では debug.keystore.b64 をデコードして配置する。
+        if (file("debug.keystore").exists()) {
+            getByName("debug") {
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         create("release") {
             storeFile = file(System.getenv("KEYSTORE_PATH") ?: "../release.jks")
             storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""

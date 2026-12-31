@@ -64,24 +64,36 @@ class EpgSyncManager(private val context: Context) {
                 ?.firstOrNull { it.startAtMillis <= now && now < it.startAtMillis + it.durationMillis }
                 ?.name
 
-        for (service in tvServices) {
-            if (!Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) continue
-
+        val activeSubs = tvServices.filter { service ->
+            if (!Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) {
+                return@filter false
+            }
             val mainServiceId = Subchannels.mainServiceId(service.networkId, service.serviceId, serviceKeys)
             val subTitle = currentTitle(service.serviceId, service.networkId)
-            val mainTitle = currentTitle(mainServiceId, service.networkId)
-            val active = subTitle != null && subTitle != mainTitle
-            // channelMap のキーは (serviceId, networkId)
-            val registeredId = channelMap[Pair(service.serviceId, service.networkId)]
-
-            if (active && registeredId == null) {
-                Log.i(TAG, "マルチ編成のためサブチャンネル登録: ${service.name} ($subTitle)")
-                ChannelManager(context).insertChannel(inputId, service, apiClient)
-            } else if (!active && registeredId != null) {
-                Log.i(TAG, "マルチ編成終了のためサブチャンネル削除: ${service.name}")
-                context.contentResolver.delete(TvContract.buildChannelUri(registeredId), null, null)
-            }
+            subTitle != null && subTitle != currentTitle(mainServiceId, service.networkId)
         }
+        // channelMap のキーは (serviceId, networkId)
+        val registeredSubs = tvServices.filter { service ->
+            Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys) &&
+                channelMap.containsKey(Pair(service.serviceId, service.networkId))
+        }
+
+        if (activeSubs.map { Pair(it.networkId, it.serviceId) }.toSet() ==
+            registeredSubs.map { Pair(it.networkId, it.serviceId) }.toSet()
+        ) {
+            return
+        }
+
+        // 追加登録だとサブチャンネルがリスト末尾に並んでしまうため、
+        // 主サービスとマルチ編成中のサブチャンネルをサービス順で全件再登録する。
+        // チャンネル ID は変わるが、並びが保たれる。
+        Log.i(TAG, "マルチ編成の変化により全チャンネル再登録 (サブ ${activeSubs.size} 件)")
+        val activeKeys = activeSubs.map { Pair(it.networkId, it.serviceId) }.toSet()
+        val toRegister = tvServices.filter { service ->
+            !Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys) ||
+                Pair(service.networkId, service.serviceId) in activeKeys
+        }
+        ChannelManager(context).registerChannels(inputId, toRegister, apiClient)
     }
 
     private fun buildChannelMap(inputId: String): Map<Pair<Int, Int>, Long> {

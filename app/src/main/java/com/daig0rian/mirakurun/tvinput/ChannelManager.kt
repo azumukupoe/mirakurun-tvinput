@@ -18,18 +18,33 @@ class ChannelManager(private val context: Context) {
         val tvServices = services.filter { it.serviceType == 1 }
         val serviceKeys = tvServices.map { Pair(it.networkId, it.serviceId) }.toSet()
 
-        // 既存チャンネルを全削除してから再登録（差分管理は MVP 以降）
+        // サブチャンネルはここでは登録しない。Sony 等の OEM は
+        // COLUMN_BROWSABLE へのアクセスをサードパーティに許可しないため、
+        // マルチ編成の間だけ EpgSyncManager が登録する。
+        val mains = tvServices.filter {
+            !Subchannels.isSubchannel(it.networkId, it.serviceId, serviceKeys)
+        }
+        return registerChannels(inputId, mains, apiClient)
+    }
+
+    /**
+     * 既存チャンネルを全削除し、渡された順序で登録し直す。
+     *
+     * チャンネルリストの並びは登録順になるため、マルチ編成中の
+     * サブチャンネルを主サービスの直後に置くには、追加登録ではなく
+     * サービス順での全件再登録が必要。
+     */
+    fun registerChannels(
+        inputId: String,
+        services: List<MirakurunService>,
+        apiClient: MirakurunApiClient? = null,
+    ): Int {
         context.contentResolver.delete(
             TvContract.buildChannelsUriForInput(inputId),
             null, null,
         )
-
         var count = 0
-        for (service in tvServices) {
-            // サブチャンネルはここでは登録しない。Sony 等の OEM は
-            // COLUMN_BROWSABLE へのアクセスをサードパーティに許可しないため、
-            // マルチ編成の間だけ EpgSyncManager が登録・削除する。
-            if (Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) continue
+        for (service in services) {
             if (insertChannel(inputId, service, apiClient) != null) count++
         }
         return count
