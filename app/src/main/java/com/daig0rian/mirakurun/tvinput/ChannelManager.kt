@@ -26,52 +26,36 @@ class ChannelManager(private val context: Context) {
 
         var count = 0
         for (service in tvServices) {
-            val baseValues = ContentValues().apply {
-                put(TvContract.Channels.COLUMN_INPUT_ID, inputId)
-                put(TvContract.Channels.COLUMN_DISPLAY_NAME, service.name)
-                put(TvContract.Channels.COLUMN_DISPLAY_NUMBER, service.displayNumber())
-                put(TvContract.Channels.COLUMN_SERVICE_ID, service.serviceId)
-                put(TvContract.Channels.COLUMN_ORIGINAL_NETWORK_ID, service.networkId)
-                put(TvContract.Channels.COLUMN_TYPE, service.channelType.toTifChannelType())
-                put(TvContract.Channels.COLUMN_SERVICE_TYPE, TvContract.Channels.SERVICE_TYPE_AUDIO_VIDEO)
-                put(TvContract.Channels.COLUMN_INTERNAL_PROVIDER_ID, service.id.toString())
-            }
-
-            // サブチャンネルは初期状態では非表示にする。マルチ編成で別番組を放送している
-            // 間だけ EpgSyncManager が表示に切り替える。
-            val browsable = if (Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) 0 else 1
-
-            // システム起動の ChannelSetupActivity 経由では COLUMN_BROWSABLE を INSERT で設定できる。
-            // MainActivity など非システム起動時は SecurityException になるので、その場合は
-            // COLUMN_BROWSABLE を除いて INSERT し、後から UPDATE を試みる。
-            val channelUri = try {
-                val valuesWithBrowsable = ContentValues(baseValues).apply {
-                    put(TvContract.Channels.COLUMN_BROWSABLE, browsable)
-                }
-                context.contentResolver.insert(TvContract.Channels.CONTENT_URI, valuesWithBrowsable)
-            } catch (e: SecurityException) {
-                Log.d(TAG, "INSERT with COLUMN_BROWSABLE 拒否、フォールバック: ${e.message}")
-                context.contentResolver.insert(TvContract.Channels.CONTENT_URI, baseValues)
-            }
-
-            if (channelUri != null) {
-                // INSERT で COLUMN_BROWSABLE が設定できなかった場合、UPDATE でも試みる
-                try {
-                    context.contentResolver.update(
-                        channelUri,
-                        ContentValues().apply { put(TvContract.Channels.COLUMN_BROWSABLE, browsable) },
-                        null, null,
-                    )
-                } catch (_: SecurityException) {
-                    // OEM によりシステムが制御。正規セットアップフロー経由で browsable になる
-                }
-                if (apiClient != null) {
-                    storeChannelLogo(channelUri, service.id, apiClient)
-                }
-                count++
-            }
+            // サブチャンネルはここでは登録しない。Sony 等の OEM は
+            // COLUMN_BROWSABLE へのアクセスをサードパーティに許可しないため、
+            // マルチ編成の間だけ EpgSyncManager が登録・削除する。
+            if (Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) continue
+            if (insertChannel(inputId, service, apiClient) != null) count++
         }
         return count
+    }
+
+    /** チャンネルを 1 件登録する。マルチ編成中のサブチャンネル登録にも使う。 */
+    fun insertChannel(
+        inputId: String,
+        service: MirakurunService,
+        apiClient: MirakurunApiClient? = null,
+    ): Uri? {
+        val values = ContentValues().apply {
+            put(TvContract.Channels.COLUMN_INPUT_ID, inputId)
+            put(TvContract.Channels.COLUMN_DISPLAY_NAME, service.name)
+            put(TvContract.Channels.COLUMN_DISPLAY_NUMBER, service.displayNumber())
+            put(TvContract.Channels.COLUMN_SERVICE_ID, service.serviceId)
+            put(TvContract.Channels.COLUMN_ORIGINAL_NETWORK_ID, service.networkId)
+            put(TvContract.Channels.COLUMN_TYPE, service.channelType.toTifChannelType())
+            put(TvContract.Channels.COLUMN_SERVICE_TYPE, TvContract.Channels.SERVICE_TYPE_AUDIO_VIDEO)
+            put(TvContract.Channels.COLUMN_INTERNAL_PROVIDER_ID, service.id.toString())
+        }
+        val channelUri = context.contentResolver.insert(TvContract.Channels.CONTENT_URI, values)
+        if (channelUri != null && apiClient != null) {
+            storeChannelLogo(channelUri, service.id, apiClient)
+        }
+        return channelUri
     }
 
     private fun storeChannelLogo(channelUri: Uri, serviceId: Long, apiClient: MirakurunApiClient) {

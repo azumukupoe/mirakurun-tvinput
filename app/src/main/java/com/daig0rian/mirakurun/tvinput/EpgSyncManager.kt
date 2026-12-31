@@ -25,8 +25,12 @@ class EpgSyncManager(private val context: Context) {
         // (serviceId, networkId) でグループ化
         val programsByService = allPrograms.groupBy { Pair(it.serviceId, it.networkId) }
 
-        val total = channelMap.size
-        channelMap.entries.forEachIndexed { index, (key, channelId) ->
+        // マルチ編成中のサブチャンネルだけを登録し、それ以外は削除する
+        reconcileSubchannels(inputId, apiClient, channelMap, programsByService)
+        val updatedChannelMap = buildChannelMap(inputId)
+
+        val total = updatedChannelMap.size
+        updatedChannelMap.entries.forEachIndexed { index, (key, channelId) ->
             onProgress(index + 1, total)
             val programs = programsByService[key] ?: emptyList()
             if (programs.isNotEmpty()) {
@@ -34,23 +38,25 @@ class EpgSyncManager(private val context: Context) {
             }
         }
 
-        updateSubchannelVisibility(channelMap, programsByService)
-
         Log.i(TAG, "EPG 同期完了")
     }
 
     /**
-     * サブチャンネルの表示/非表示を切り替える。
+     * サブチャンネルの登録状態をマルチ編成に合わせる。
      *
-     * マルチ編成で主サービスと異なる番組を放送している間だけ表示し、
-     * 同じ番組 (または番組情報なし) の間はチャンネルリストから隠す。
+     * Sony 等の OEM は COLUMN_BROWSABLE へのアクセスをサードパーティに
+     * 許可しない (SecurityException) ため、表示/非表示の切り替えではなく
+     * チャンネル自体の登録/削除で隠す。マルチ編成で主サービスと異なる
+     * 番組を放送している間だけ登録し、それ以外は削除する。
      */
-    private fun updateSubchannelVisibility(
+    private fun reconcileSubchannels(
+        inputId: String,
+        apiClient: MirakurunApiClient,
         channelMap: Map<Pair<Int, Int>, Long>,
         programsByService: Map<Pair<Int, Int>, List<MirakurunProgram>>,
     ) {
-        // channelMap のキーは (serviceId, networkId)
-        val serviceKeys = channelMap.keys.map { Pair(it.second, it.first) }.toSet()
+        val tvServices = apiClient.fetchServices().filter { it.serviceType == 1 }
+        val serviceKeys = tvServices.map { Pair(it.networkId, it.serviceId) }.toSet()
         val now = System.currentTimeMillis()
 
         fun currentTitle(serviceId: Int, networkId: Int): String? =
@@ -58,24 +64,22 @@ class EpgSyncManager(private val context: Context) {
                 ?.firstOrNull { it.startAtMillis <= now && now < it.startAtMillis + it.durationMillis }
                 ?.name
 
-        for ((key, channelId) in channelMap) {
-            val (serviceId, networkId) = key
-            if (!Subchannels.isSubchannel(networkId, serviceId, serviceKeys)) continue
+        for (service in tvServices) {
+            if (!Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) continue
 
-            val mainServiceId = Subchannels.mainServiceId(networkId, serviceId, serviceKeys)
-            val subTitle = currentTitle(serviceId, networkId)
-            val mainTitle = currentTitle(mainServiceId, networkId)
-            val browsable = if (subTitle != null && subTitle != mainTitle) 1 else 0
+            val mainServiceId = Subchannels.mainServiceId(service.networkId, service.serviceId, serviceKeys)
+            val subTitle = currentTitle(service.serviceId, service.networkId)
+            val mainTitle = currentTitle(mainServiceId, service.networkId)
+            val active = subTitle != null && subTitle != mainTitle
+            // channelMap のキーは (serviceId, networkId)
+            val registeredId = channelMap[Pair(service.serviceId, service.networkId)]
 
-            try {
-                context.contentResolver.update(
-                    TvContract.buildChannelUri(channelId),
-                    ContentValues().apply { put(TvContract.Channels.COLUMN_BROWSABLE, browsable) },
-                    null, null,
-                )
-            } catch (e: SecurityException) {
-                // OEM によりシステムが制御する場合は切り替えできない
-                Log.d(TAG, "COLUMN_BROWSABLE 更新拒否 (serviceId=$serviceId): ${e.message}")
+            if (active && registeredId == null) {
+                Log.i(TAG, "マルチ編成のためサブチャンネル登録: ${service.name} ($subTitle)")
+                ChannelManager(context).insertChannel(inputId, service, apiClient)
+            } else if (!active && registeredId != null) {
+                Log.i(TAG, "マルチ編成終了のためサブチャンネル削除: ${service.name}")
+                context.contentResolver.delete(TvContract.buildChannelUri(registeredId), null, null)
             }
         }
     }
