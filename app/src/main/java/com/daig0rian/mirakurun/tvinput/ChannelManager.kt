@@ -16,6 +16,7 @@ class ChannelManager(private val context: Context) {
     ): Int {
         // serviceType == 1 (デジタルTV) のみ対象。ラジオ(2)・データ放送(0xA0等)は除外。
         val tvServices = services.filter { it.serviceType == 1 }
+        val serviceKeys = tvServices.map { Pair(it.networkId, it.serviceId) }.toSet()
 
         // 既存チャンネルを全削除してから再登録（差分管理は MVP 以降）
         context.contentResolver.delete(
@@ -36,12 +37,16 @@ class ChannelManager(private val context: Context) {
                 put(TvContract.Channels.COLUMN_INTERNAL_PROVIDER_ID, service.id.toString())
             }
 
+            // サブチャンネルは初期状態では非表示にする。マルチ編成で別番組を放送している
+            // 間だけ EpgSyncManager が表示に切り替える。
+            val browsable = if (Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) 0 else 1
+
             // システム起動の ChannelSetupActivity 経由では COLUMN_BROWSABLE を INSERT で設定できる。
             // MainActivity など非システム起動時は SecurityException になるので、その場合は
             // COLUMN_BROWSABLE を除いて INSERT し、後から UPDATE を試みる。
             val channelUri = try {
                 val valuesWithBrowsable = ContentValues(baseValues).apply {
-                    put(TvContract.Channels.COLUMN_BROWSABLE, 1)
+                    put(TvContract.Channels.COLUMN_BROWSABLE, browsable)
                 }
                 context.contentResolver.insert(TvContract.Channels.CONTENT_URI, valuesWithBrowsable)
             } catch (e: SecurityException) {
@@ -54,7 +59,7 @@ class ChannelManager(private val context: Context) {
                 try {
                     context.contentResolver.update(
                         channelUri,
-                        ContentValues().apply { put(TvContract.Channels.COLUMN_BROWSABLE, 1) },
+                        ContentValues().apply { put(TvContract.Channels.COLUMN_BROWSABLE, browsable) },
                         null, null,
                     )
                 } catch (_: SecurityException) {
@@ -90,5 +95,30 @@ class ChannelManager(private val context: Context) {
 
     companion object {
         private const val TAG = "ChannelManager"
+    }
+}
+
+/**
+ * サブチャンネル判定。
+ *
+ * 地上波は局ごとに networkId が異なり、サブチャンネルは主サービスの
+ * serviceId + 1, +2, ... と連番になる。BS/CS は複数の局が同じ networkId を
+ * 共有するが、局ごとの主サービスは離れた serviceId を持ち、サブチャンネルだけが
+ * 主サービスの直後に連番で並ぶ (例: BS日テレ 141/142/143)。
+ * そのため「同じ networkId で serviceId - 1 のサービスが存在する」ものを
+ * サブチャンネルとし、連番の先頭を主サービスとする。
+ */
+object Subchannels {
+
+    fun isSubchannel(networkId: Int, serviceId: Int, serviceKeys: Set<Pair<Int, Int>>): Boolean =
+        Pair(networkId, serviceId - 1) in serviceKeys
+
+    /** サブチャンネルの主サービスの serviceId。主サービス自身ならそのまま返す。 */
+    fun mainServiceId(networkId: Int, serviceId: Int, serviceKeys: Set<Pair<Int, Int>>): Int {
+        var main = serviceId
+        while (Pair(networkId, main - 1) in serviceKeys) {
+            main--
+        }
+        return main
     }
 }

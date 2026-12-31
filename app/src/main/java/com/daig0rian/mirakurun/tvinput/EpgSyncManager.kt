@@ -34,7 +34,50 @@ class EpgSyncManager(private val context: Context) {
             }
         }
 
+        updateSubchannelVisibility(channelMap, programsByService)
+
         Log.i(TAG, "EPG 同期完了")
+    }
+
+    /**
+     * サブチャンネルの表示/非表示を切り替える。
+     *
+     * マルチ編成で主サービスと異なる番組を放送している間だけ表示し、
+     * 同じ番組 (または番組情報なし) の間はチャンネルリストから隠す。
+     */
+    private fun updateSubchannelVisibility(
+        channelMap: Map<Pair<Int, Int>, Long>,
+        programsByService: Map<Pair<Int, Int>, List<MirakurunProgram>>,
+    ) {
+        // channelMap のキーは (serviceId, networkId)
+        val serviceKeys = channelMap.keys.map { Pair(it.second, it.first) }.toSet()
+        val now = System.currentTimeMillis()
+
+        fun currentTitle(serviceId: Int, networkId: Int): String? =
+            programsByService[Pair(serviceId, networkId)]
+                ?.firstOrNull { it.startAtMillis <= now && now < it.startAtMillis + it.durationMillis }
+                ?.name
+
+        for ((key, channelId) in channelMap) {
+            val (serviceId, networkId) = key
+            if (!Subchannels.isSubchannel(networkId, serviceId, serviceKeys)) continue
+
+            val mainServiceId = Subchannels.mainServiceId(networkId, serviceId, serviceKeys)
+            val subTitle = currentTitle(serviceId, networkId)
+            val mainTitle = currentTitle(mainServiceId, networkId)
+            val browsable = if (subTitle != null && subTitle != mainTitle) 1 else 0
+
+            try {
+                context.contentResolver.update(
+                    TvContract.buildChannelUri(channelId),
+                    ContentValues().apply { put(TvContract.Channels.COLUMN_BROWSABLE, browsable) },
+                    null, null,
+                )
+            } catch (e: SecurityException) {
+                // OEM によりシステムが制御する場合は切り替えできない
+                Log.d(TAG, "COLUMN_BROWSABLE 更新拒否 (serviceId=$serviceId): ${e.message}")
+            }
+        }
     }
 
     private fun buildChannelMap(inputId: String): Map<Pair<Int, Int>, Long> {
