@@ -18,6 +18,10 @@ class ChannelManager(private val context: Context) {
         val tvServices = services.filter { it.serviceType == 1 }
         val serviceKeys = tvServices.map { Pair(it.networkId, it.serviceId) }.toSet()
 
+        if (!MirakurunPreferences.isHideInactiveSubchannels(context)) {
+            // デフォルト: 従来通り全サービスを登録する
+            return registerChannels(inputId, tvServices, apiClient)
+        }
         // サブチャンネルはここでは登録しない。Sony 等の OEM は
         // COLUMN_BROWSABLE へのアクセスをサードパーティに許可しないため、
         // マルチ編成の間だけ EpgSyncManager が登録する。

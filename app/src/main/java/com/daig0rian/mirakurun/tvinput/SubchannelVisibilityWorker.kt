@@ -22,6 +22,9 @@ class SubchannelVisibilityWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
+        if (!MirakurunPreferences.isHideInactiveSubchannels(applicationContext)) {
+            return Result.success()
+        }
         val manager = applicationContext.getSystemService(TvInputManager::class.java)
         val inputId = manager?.tvInputList
             ?.firstOrNull { it.serviceInfo.packageName == applicationContext.packageName }

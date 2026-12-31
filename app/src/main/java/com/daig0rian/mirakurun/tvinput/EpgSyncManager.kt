@@ -77,9 +77,15 @@ class EpgSyncManager(private val context: Context) {
                 ?.firstOrNull { it.startAtMillis <= now && now < it.startAtMillis + it.durationMillis }
                 ?.name
 
+        val hideInactive = MirakurunPreferences.isHideInactiveSubchannels(context)
         val activeSubs = tvServices.filter { service ->
             if (!Subchannels.isSubchannel(service.networkId, service.serviceId, serviceKeys)) {
                 return@filter false
+            }
+            if (!hideInactive) {
+                // オプション無効時は全サブチャンネルを登録する
+                // (有効→無効に切り替えた場合の復元もここで行う)
+                return@filter true
             }
             val mainServiceId = Subchannels.mainServiceId(service.networkId, service.serviceId, serviceKeys)
             val subTitle = currentTitle(service.serviceId, service.networkId)
