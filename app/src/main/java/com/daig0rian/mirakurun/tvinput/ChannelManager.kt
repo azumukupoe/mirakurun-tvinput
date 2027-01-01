@@ -170,8 +170,18 @@ class ChannelManager(private val context: Context) {
                 }
             }
         }
-        if (maxX < 0 || (minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1)) return bitmap
-        return Bitmap.createBitmap(bitmap, minX, minY, maxX - minX + 1, maxY - minY + 1)
+        if (maxX < 0) return bitmap
+        val trimmed = Bitmap.createBitmap(bitmap, minX, minY, maxX - minX + 1, maxY - minY + 1)
+        // Sony のガイドはロゴ枠 (縦長 約3:4) に画像を引き伸ばして
+        // 収めるため、枠と同じ縦横比のキャンバスに中央配置しないと
+        // 横長のロゴが横に潰れる (2027-01-01 実機確認)。
+        val targetH = (trimmed.width * 4) / 3
+        if (targetH <= trimmed.height) return trimmed
+        val canvas = Bitmap.createBitmap(trimmed.width, targetH, Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(canvas).drawBitmap(
+            trimmed, 0f, ((targetH - trimmed.height) / 2).toFloat(), null,
+        )
+        return canvas
     }
 
     private fun String.toTifChannelType(): String = when (this) {
