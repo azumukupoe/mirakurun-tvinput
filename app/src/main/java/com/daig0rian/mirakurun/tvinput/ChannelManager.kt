@@ -139,11 +139,39 @@ class ChannelManager(private val context: Context) {
         val logoUri = TvContract.buildChannelLogoUri(channelUri)
         try {
             context.contentResolver.openOutputStream(logoUri)?.use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                trimLogo(bitmap).compress(Bitmap.CompressFormat.PNG, 100, out)
             }
         } catch (e: Exception) {
             Log.w(TAG, "ロゴ保存失敗 (serviceId=$serviceId): $e")
         }
+    }
+
+    /**
+     * mirakc/KonomiTV のロゴは 256x256 の正方形キャンバスに横長のロゴが
+     * 上下の余白付きで入っている。そのまま保存すると Sony のガイドが
+     * 正方形を細い枠に押し込んで横に潰れるため、透明な余白を切り取る。
+     */
+    private fun trimLogo(bitmap: Bitmap): Bitmap {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                if ((pixels[y * w + x] ushr 24) > 16) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX < 0 || (minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1)) return bitmap
+        return Bitmap.createBitmap(bitmap, minX, minY, maxX - minX + 1, maxY - minY + 1)
     }
 
     private fun String.toTifChannelType(): String = when (this) {
