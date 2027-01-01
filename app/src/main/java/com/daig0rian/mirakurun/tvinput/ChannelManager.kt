@@ -80,6 +80,49 @@ class ChannelManager(private val context: Context) {
         return count
     }
 
+    /**
+     * 差分だけを登録/削除する。主サービスには触らない。
+     *
+     * 全件削除+再登録 (applyBatch でも) は Sony の TV アプリに
+     * 「入力のチャンネルが消えた」と判断され、チャンネルリスト/並び順
+     * データが破棄される (2027-01-01 18:06 KJ-50X80J で再確認:
+     * applyBatch 化後も delete data from provider が発生し、
+     * 利用できるチャンネルはありません になった)。
+     * 追加したサブチャンネルはリスト末尾に並ぶが、消えるよりまし。
+     */
+    fun applyChannelDiff(
+        inputId: String,
+        toInsert: List<MirakurunService>,
+        toDeleteChannelIds: List<Long>,
+        apiClient: MirakurunApiClient? = null,
+    ) {
+        if (toInsert.isEmpty() && toDeleteChannelIds.isEmpty()) return
+        val logos = if (apiClient != null) {
+            toInsert.mapNotNull { service ->
+                apiClient.fetchLogo(service.id)?.let { service.id to it }
+            }.toMap()
+        } else {
+            emptyMap()
+        }
+        val operations = ArrayList<ContentProviderOperation>()
+        for (channelId in toDeleteChannelIds) {
+            operations += ContentProviderOperation
+                .newDelete(TvContract.buildChannelUri(channelId))
+                .build()
+        }
+        for (service in toInsert) {
+            operations += ContentProviderOperation
+                .newInsert(TvContract.Channels.CONTENT_URI)
+                .withValues(channelValues(inputId, service))
+                .build()
+        }
+        val results = context.contentResolver.applyBatch(TvContract.AUTHORITY, operations)
+        for ((index, service) in toInsert.withIndex()) {
+            val channelUri = results.getOrNull(toDeleteChannelIds.size + index)?.uri ?: continue
+            logos[service.id]?.let { storeChannelLogo(channelUri, service.id, it) }
+        }
+    }
+
     private fun channelValues(inputId: String, service: MirakurunService): ContentValues =
         ContentValues().apply {
             put(TvContract.Channels.COLUMN_INPUT_ID, inputId)
