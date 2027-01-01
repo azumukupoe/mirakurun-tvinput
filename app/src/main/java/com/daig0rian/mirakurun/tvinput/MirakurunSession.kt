@@ -218,6 +218,13 @@ class MirakurunSession(
             .setLoadControl(loadControl)
             .build()
             .also { exoPlayer ->
+                // トンネリング: デコーダー→表示をハードウェア経路に寄せる。
+                // 1080i MPEG-2 を通常経路で出すと MediaTek デコーダーが
+                // 29.97fps 相当の動きになり、パン/テロップがカクつくため。
+                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                    .buildUpon()
+                    .setTunnelingEnabled(true)
+                    .build()
                 exoPlayer.setVideoSurface(currentSurface)
                 exoPlayer.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
