@@ -220,7 +220,7 @@ class MirakurunSession(
         // 29.97fps 相当の動きになり、パン/テロップがカクつくため。
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
-                .setTunnelingAudioSessionId(C.generateAudioSessionIdV21(context))
+                .setTunnelingEnabled(true)
                 .build()
         }
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context))
