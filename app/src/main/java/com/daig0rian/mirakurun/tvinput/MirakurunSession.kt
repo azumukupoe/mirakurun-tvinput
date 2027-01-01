@@ -24,7 +24,6 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -215,17 +214,10 @@ class MirakurunSession(
         captionHandle = AribCaptionFilter.create(1920, 1080)
         Log.d(TAG, "captionHandle=$captionHandle")
 
-        // トンネリング: デコーダー→表示をハードウェア経路に寄せる。
-        // 1080i MPEG-2 を通常経路で出すと MediaTek デコーダーが
-        // 29.97fps 相当の動きになり、パン/テロップがカクつくため。
-        val trackSelector = DefaultTrackSelector(context).apply {
-            parameters = buildUponParameters()
-                .setTunnelingEnabled(true)
-                .build()
-        }
+        // トンネリングは 2027-01-01 に Sony KJ-50X80J で試したが
+        // 映像がカクついて悪化したため有効化しない。
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context))
             .setLoadControl(loadControl)
-            .setTrackSelector(trackSelector)
             .build()
             .also { exoPlayer ->
                 exoPlayer.setVideoSurface(currentSurface)
